@@ -111,18 +111,35 @@ Close the window or press Ctrl+C to stop. `--cycles 3` runs three cycles;
 `--period 6` slows each open/close cycle to six seconds. For a headless check,
 add `--headless --cycles 2`.
 
-One scalar (default range 0.1 to 0.9) drives four finger position targets using
-`[-0.45, -0.35, +0.45, -0.35]` radians, with 0.2 s smoothing. This first-pass
-mapping has not been calibrated for the community model. The viewer disables
-gravity and collisions, recomputes placeholder inertias, and applies demo-only
-position-controller gains/force limits; it is for motion inspection rather than
-grasp dynamics. No hardware connection is used.
+To record the same control loop as a close-up MP4, add
+`--headless --cycles 2 --record outputs/gripper-open-close.mp4`.
+Recording defaults to 960×720 at 25 FPS; `--fps` selects the requested rate.
 
-Validated on Linux with upstream Genesis 1.4.4 and CPU physics: headless and
-viewer-window runs each completed two cycles (800 steps), with all four finger
-joints moving and finite states throughout. The Windows launch command is
-provided above; Windows execution has not been tested here. The original dense
-STLs trigger Genesis's fallback URDF parser and mesh-inertia warnings.
+One signed scalar drives four finger position targets using
+`[-0.45, -0.35, +0.45, -0.35]` radians. The default endpoints are derived from
+the intersection of all four URDF joint limits: the first joint to reach a limit
+sets each endpoint. With the current ±0.9 rad limits this gives scalar range
+[-2, +2], proximal targets ±0.9 rad, and distal targets ±0.7 rad.
+Quintic ramps and endpoint dwells repeatedly sweep the full interval.
+`--open` and `--closed` can select a smaller interval.
+
+Self-collision is enabled, including collisions present at the neutral pose;
+adjacent parent-child links remain excluded. Contact response may prevent the
+measured joints from reaching their commanded limits. Recordings also save
+JSON contact/motion statistics and an NPZ trajectory next to the MP4.
+The first-pass mapping is uncalibrated. The viewer removes gravity, recomputes
+placeholder inertias, and applies demo-only controller gains/force limits.
+Genesis uses its default convex collision processing of the URDF meshes.
+Arm joint PD gains are Kp=200 and Kd=90; finger gains remain Kp=2 and Kd=0.1.
+The arm values adopt the numbers from the community `routine1.py` Cartesian
+controller as joint-level demo settings, rather than reproducing that controller.
+No hardware connection is used.
+
+The earlier 0.1-to-0.9 sweep was validated on Linux with upstream Genesis 1.4.4
+and CPU physics in both headless and viewer-window modes. The Windows launch
+command is provided above; Windows execution has not been tested here. The
+original dense STLs trigger Genesis's fallback URDF parser and mesh-inertia
+warnings; unnamed materials are named in a temporary loader copy.
 
 Robot tasks, hardware adapters, and training algorithms can be added as the first
 experiment is defined.
