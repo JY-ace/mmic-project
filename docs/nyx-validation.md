@@ -3,8 +3,9 @@
 Verified on `A843-2x4090` (`15003-2x-4090`) on 2026-10-22 with an NVIDIA
 GeForce RTX 4090 and driver 580.178.04.
 
-The CUDA extra installs upstream Genesis 1.4.4, Nyx plugin 0.1.10, Nyx runtime
-0.1.8, and PyTorch 2.14.1+cu130. Genesis is the PyPI release, with no local fork.
+The CUDA extra at the time installed upstream Genesis 1.4.4, Nyx plugin 0.1.10,
+Nyx runtime 0.1.8, and PyTorch 2.14.1+cu130. See the [current Nyx command](../README.md#nyx-rendering)
+to add the renderer packages explicitly.
 
 ```sh
 cd ~/diskstation/mmic-project

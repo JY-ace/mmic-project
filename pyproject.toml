@@ -3,25 +3,46 @@ name = "mmic-project"
 version = "0.1.0"
 description = "Genesis simulation and sim-to-real robotics experiments"
 readme = "README.md"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "torch",
-    "quadrants==1.3.3",
-    "genesis-world>=1.4.4,<1.5",
+    "quadrants",
+    "genesis-world>=1.4.6,<1.5",
+    "matplotlib",
     "setuptools<80.0.0",
     "torchrl==0.14.0",
     "tensorboard>=2.20,<3",
 ]
 
 [project.optional-dependencies]
-cuda = [
-    "torch",
-    "triton; sys_platform == 'linux'",
-    "onnxruntime-gpu",
-    "gs-nyx-plugin==0.1.10",
-    "gs-nyx==0.1.8",
+hardware = ["dynamixel-sdk>=3.7.31"]
+# Keep the existing CUDA extra on the CUDA 13.0 index.
+cuda = ["torch", "triton; sys_platform == 'linux'", "onnxruntime-gpu"]
+cuda130 = ["torch", "triton; sys_platform == 'linux'", "onnxruntime-gpu"]
+cuda132 = ["torch", "triton; sys_platform == 'linux'", "onnxruntime-gpu"]
+# AMD publishes separate ROCm 10.2 device wheels for each architecture.
+rocm-gfx1100 = [
+    "torch[device-gfx1100]==2.14.0+rocm10.2.0",
+    "triton==3.9.0+git0a6e13e6.rocm10.2.0",
+    "rocm[libraries]==10.2.0",
+    "rocm-sdk-core==10.2.0",
+    "rocm-sdk-libraries==10.2.0",
+    "amd-torch-device-gfx1100==2.14.0+rocm10.2.0",
+    "amd-torch-device-gfx110x==2.14.0+rocm10.2.0",
+    "rocm-sdk-device-gfx1100==10.2.0",
+    "onnxruntime-migraphx",
 ]
-rocm = ["torch", "triton", "onnxruntime-migraphx"]
+rocm-gfx1200 = [
+    "torch[device-gfx1200]==2.14.0+rocm10.2.0",
+    "triton==3.9.0+git0a6e13e6.rocm10.2.0",
+    "rocm[libraries]==10.2.0",
+    "rocm-sdk-core==10.2.0",
+    "rocm-sdk-libraries==10.2.0",
+    "amd-torch-device-gfx1200==2.14.0+rocm10.2.0",
+    "amd-torch-device-gfx12-0==2.14.0+rocm10.2.0",
+    "rocm-sdk-device-gfx1200==10.2.0",
+    "onnxruntime-migraphx",
+]
 metal = ["torch", "onnxruntime"]
 
 [build-system]
@@ -33,22 +54,40 @@ where = ["src"]
 include = ["mmic_project*"]
 
 [tool.uv]
-conflicts = [
-    [{ extra = "cuda" }, { extra = "rocm" }],
-    [{ extra = "cuda" }, { extra = "metal" }],
-    [{ extra = "rocm" }, { extra = "metal" }],
-]
+conflicts = [[
+    { extra = "cuda" },
+    { extra = "cuda130" },
+    { extra = "cuda132" },
+    { extra = "rocm-gfx1100" },
+    { extra = "rocm-gfx1200" },
+    { extra = "metal" },
+]]
 
-# Genesis is resolved from PyPI; no local fork or Git submodule is required.
+# Genesis and Quadrants use their upstream PyPI releases.
 [tool.uv.sources]
+rocm = { index = "rocm102" }
+rocm-sdk-core = { index = "rocm102" }
+rocm-sdk-libraries = { index = "rocm102" }
+rocm-sdk-device-gfx1100 = { index = "rocm102" }
+amd-torch-device-gfx1100 = { index = "rocm102" }
+amd-torch-device-gfx110x = { index = "rocm102" }
+rocm-sdk-device-gfx1200 = { index = "rocm102" }
+amd-torch-device-gfx1200 = { index = "rocm102" }
+amd-torch-device-gfx12-0 = { index = "rocm102" }
 torch = [
-    { index = "rocm724", extra = "rocm" },
     { index = "cuda130", extra = "cuda" },
+    { index = "cuda130", extra = "cuda130" },
+    { index = "cuda132", extra = "cuda132" },
+    { index = "rocm102", extra = "rocm-gfx1100" },
+    { index = "rocm102", extra = "rocm-gfx1200" },
     { index = "pypi", extra = "metal" },
 ]
 triton = [
-    { index = "rocm724", extra = "rocm" },
     { index = "cuda130", extra = "cuda" },
+    { index = "cuda130", extra = "cuda130" },
+    { index = "cuda132", extra = "cuda132" },
+    { index = "rocm102", extra = "rocm-gfx1100" },
+    { index = "rocm102", extra = "rocm-gfx1200" },
 ]
 
 [[tool.uv.index]]
@@ -57,12 +96,16 @@ url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [[tool.uv.index]]
+name = "cuda132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[[tool.uv.index]]
 name = "pypi"
 url = "https://pypi.org/simple"
 explicit = true
 
 [[tool.uv.index]]
-name = "rocm724"
-url = "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/"
-format = "flat"
+name = "rocm102"
+url = "https://stable.repo.amd.com/rocm/whl-next/"
 explicit = true
