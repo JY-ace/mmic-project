@@ -1,28 +1,24 @@
 #!/usr/bin/env python3
-"""Simple curses TUI for jogging Robodyno arm joints and saving zero to flash.
-
-"Save zero" writes the *absolute* zero (``init_abs_pos(0)`` + ``save()``), which
-survives a power cycle; the ``abs`` column shows that position, and it is what
-``RobodynoArmController`` uses by default. Jogging still steps the *incremental*
-position (``get_pos`` / ``set_pos``, the ``inc`` column), which restarts from the
-motor shaft's single-turn angle on every power-up and is only meaningful within
-one powered session.
-"""
+"""Simple curses TUI for jogging Robodyno arm joints using abs_pos and saving zero offsets to ~/calibration.yaml."""
 
 from __future__ import annotations
 
 import argparse
 import curses
 import math
+from pathlib import Path
 import time
 from typing import Sequence
 
 DEFAULT_IDS = (0x10, 0x11, 0x12, 0x13, 0x14, 0x15)
 STEP_SIZES = (0.005, 0.01, 0.05, 0.1, 0.2)
+DEFAULT_OUTPUT = Path.home() / "calibration.yaml"
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="TUI zero-calibration tool for Robodyno arm")
+    parser = argparse.ArgumentParser(
+        description="TUI zero-calibration tool for Robodyno arm (always uses abs_pos, saves to ~/calibration.yaml)"
+    )
     parser.add_argument("--channel", default=None, help="SocketCAN channel (default: robodyno default)")
     parser.add_argument(
         "--ids",
@@ -32,6 +28,12 @@ def _parse_args() -> argparse.Namespace:
         help="Motor CAN IDs in order from base to end (default: 0x10..0x15)",
     )
     parser.add_argument("--bandwidth", type=float, default=20.0, help="Position filter bandwidth in Hz")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="Path to calibration YAML file (default: ~/calibration.yaml)",
+    )
     return parser.parse_args()
 
 
@@ -46,36 +48,63 @@ def _connect_motors(can_channel: str | None, joint_ids: Sequence[int], bandwidth
     return can, motors
 
 
-def _read_positions(motors) -> list[float]:
-    """Incremental positions (rad), used for jogging targets."""
-    positions: list[float] = []
-    for m in motors:
-        pos = m.get_pos(timeout=0.15)
-        positions.append(float(pos) if pos is not None and math.isfinite(pos) else math.nan)
-    return positions
-
-
 def _read_abs_positions(motors) -> list[float]:
-    """Absolute positions (rad): the frame whose zero "save zero" writes to flash."""
-    positions: list[float] = []
+    abs_positions: list[float] = []
     for m in motors:
         pos = m.get_abs_pos(timeout=0.15)
-        positions.append(float(pos) if pos is not None and math.isfinite(pos) else math.nan)
-    return positions
+        abs_positions.append(float(pos) if pos is not None and math.isfinite(pos) else math.nan)
+    return abs_positions
 
 
-def _save_zero_to_flash(can, motors, joint_ids: Sequence[int], indices: Sequence[int], bandwidth: float):
-    from robodyno.components.can_bus.motor import Motor
+def _load_calibration_yaml(path: Path, joint_ids: Sequence[int]) -> list[float]:
+    offsets = [0.0] * len(joint_ids)
+    if not path.exists():
+        return offsets
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return offsets
 
-    for idx in indices:
-        motors[idx].init_abs_pos(0.0)
-    time.sleep(1.0)
-    for idx in indices:
-        motors[idx].save()
-    time.sleep(1.5)
-    for idx in indices:
-        motors[idx] = Motor(can, joint_ids[idx])
-        motors[idx].position_filter_mode(bandwidth)
+    in_zero = False
+    parsed: list[float] = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("zero_abs_pos:"):
+            in_zero = True
+            continue
+        if in_zero:
+            if line.startswith("-"):
+                try:
+                    parsed.append(float(line[1:].strip()))
+                except ValueError:
+                    pass
+            else:
+                in_zero = False
+    if len(parsed) == len(joint_ids):
+        return parsed
+    return offsets
+
+
+def _save_calibration_yaml(
+    path: Path,
+    can_channel: str | None,
+    joint_ids: Sequence[int],
+    offsets: Sequence[float],
+) -> None:
+    path = path.expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Robodyno arm zero calibration (raw abs_pos in rad at physical zero pose)",
+        f"channel: {can_channel or 'default'}",
+        f"updated_at: {time.strftime('%Y-%m-%dT%H:%M:%S')}",
+        "joint_ids:",
+        *[f"  - {hex(mid)}" for mid in joint_ids],
+        "zero_abs_pos:",
+        *[f"  - {val:.6f}" for val in offsets],
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _confirm(stdscr, prompt: str) -> bool:
@@ -96,40 +125,39 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
     stdscr.timeout(100)
 
     joint_ids = tuple(args.ids)
+    out_path = args.output.expanduser()
     can, motors = _connect_motors(args.channel, joint_ids, args.bandwidth)
     enabled = False
     selected = 0
     step_idx = 2  # 0.05 rad
-    status_msg = "Connected (motors DISABLED). Press 'e' to enable or align manually."
-    targets = _read_positions(motors)
+    offsets = _load_calibration_yaml(out_path, joint_ids)
+    status_msg = f"Connected (DISABLED). Output: {out_path}"
+    targets = _read_abs_positions(motors)
 
     try:
         while True:
-            positions = _read_positions(motors)
             abs_positions = _read_abs_positions(motors)
-            for i, p in enumerate(positions):
+            for i, p in enumerate(abs_positions):
                 if math.isnan(targets[i]) and math.isfinite(p):
                     targets[i] = p
 
             stdscr.erase()
             h, w = stdscr.getmaxyx()
 
-            header = f"Robodyno Zero Calibration TUI | State: {'ENABLED' if enabled else 'DISABLED'} | Step: {STEP_SIZES[step_idx]:.3f} rad"
+            header = (
+                f"Robodyno abs_pos Zero Calibration | {'ENABLED' if enabled else 'DISABLED'} "
+                f"| Step: {STEP_SIZES[step_idx]:.3f} rad | File: {out_path}"
+            )
             stdscr.addnstr(0, 0, header, w - 1, curses.A_BOLD)
-            stdscr.addnstr(1, 0, "-" * min(78, w - 1), w - 1)
+            stdscr.addnstr(1, 0, "-" * min(88, w - 1), w - 1)
 
             for i, mid in enumerate(joint_ids):
-                pos = positions[i]
-                abs_pos = abs_positions[i]
-                tgt = targets[i]
-                abs_str = (
-                    f"abs {abs_pos:+8.4f} rad ({math.degrees(abs_pos):+8.2f} deg)"
-                    if math.isfinite(abs_pos)
-                    else "abs      TIMEOUT"
-                )
-                pos_str = f"inc {pos:+8.4f}" if math.isfinite(pos) else "inc  TIMEOUT"
-                tgt_str = f"tgt={tgt:+8.4f}" if math.isfinite(tgt) else "tgt=   N/A"
-                line = f"{'>' if i == selected else ' '} j{i+1} ({hex(mid)}): {abs_str} | {pos_str} | {tgt_str}"
+                apos = abs_positions[i]
+                cal = apos - offsets[i] if math.isfinite(apos) else math.nan
+                abs_str = f"abs={apos:+8.4f}" if math.isfinite(apos) else "abs= TIMEOUT"
+                cal_str = f"cal={cal:+8.4f} ({math.degrees(cal):+7.2f} deg)" if math.isfinite(cal) else "cal=   N/A"
+                off_str = f"off={offsets[i]:+8.4f}"
+                line = f"{'>' if i == selected else ' '} j{i+1} ({hex(mid)}): {abs_str} | {cal_str} | {off_str}"
                 attr = curses.A_REVERSE if i == selected else curses.A_NORMAL
                 if 3 + i < h - 5:
                     stdscr.addnstr(3 + i, 0, line, w - 1, attr)
@@ -137,9 +165,9 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
             help_row = 3 + len(joint_ids) + 1
             controls = [
                 "Controls:",
-                "  Up/Down (w/s) : select joint     Left/Right (a/d) : jog -/+ step",
+                "  Up/Down (w/s) : select joint     Left/Right (a/d) : jog -/+ step (abs_pos)",
                 "  [ / ]         : step size        e / x              : enable / disable all",
-                "  z / Z         : save zero -> flash (selected / ALL)   c: clear errors   q: quit",
+                "  z / Z         : save zero -> YAML (selected / ALL)    c: clear errors   q: quit",
             ]
             for offset, text in enumerate(controls):
                 if help_row + offset < h - 2:
@@ -163,15 +191,15 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
             elif ch == ord("]"):
                 step_idx = min(len(STEP_SIZES) - 1, step_idx + 1)
             elif ch == ord("e"):
-                cur = _read_positions(motors)
+                cur = _read_abs_positions(motors)
                 for i, m in enumerate(motors):
                     m.position_filter_mode(args.bandwidth)
                     if math.isfinite(cur[i]):
                         targets[i] = cur[i]
-                        m.set_pos(cur[i])
+                        m.set_abs_pos(cur[i])
                     m.enable()
                 enabled = True
-                status_msg = "All joints ENABLED (holding current pose)."
+                status_msg = "All joints ENABLED (holding current abs_pos)."
             elif ch == ord("x"):
                 for m in motors:
                     m.disable()
@@ -186,35 +214,35 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
                     status_msg = "Motors are DISABLED. Press 'e' first to jog."
                     continue
                 sign = -1.0 if ch in (curses.KEY_LEFT, ord("a")) else 1.0
-                base = targets[selected] if math.isfinite(targets[selected]) else positions[selected]
+                base = targets[selected] if math.isfinite(targets[selected]) else abs_positions[selected]
                 if not math.isfinite(base):
-                    status_msg = f"Cannot jog j{selected+1}: position read failed."
+                    status_msg = f"Cannot jog j{selected+1}: abs_pos read failed."
                     continue
                 new_target = base + sign * STEP_SIZES[step_idx]
                 targets[selected] = new_target
-                motors[selected].set_pos(new_target)
-                status_msg = f"j{selected+1} ({hex(joint_ids[selected])}) -> {new_target:+.4f} rad"
+                motors[selected].set_abs_pos(new_target)
+                status_msg = f"j{selected+1} ({hex(joint_ids[selected])}) abs_pos -> {new_target:+.4f} rad"
             elif ch == ord("z"):
                 mid = joint_ids[selected]
-                if _confirm(stdscr, f"Save j{selected+1} ({hex(mid)}) current pos as 0 to FLASH?"):
-                    status_msg = f"Saving j{selected+1} ({hex(mid)}) zero to flash..."
-                    stdscr.addnstr(h - 1, 0, f"Status: {status_msg}", w - 1, curses.A_BOLD)
-                    stdscr.refresh()
-                    _save_zero_to_flash(can, motors, joint_ids, [selected], args.bandwidth)
-                    enabled = False
-                    targets = _read_positions(motors)
-                    status_msg = f"Saved j{selected+1} ({hex(mid)}) zero to flash & rebooted (DISABLED)."
+                cur = _read_abs_positions([motors[selected]])[0]
+                if not math.isfinite(cur):
+                    status_msg = f"Failed to read abs_pos for j{selected+1} ({hex(mid)})."
+                    continue
+                if _confirm(stdscr, f"Save j{selected+1} ({hex(mid)}) abs_pos={cur:+.4f} as 0 to {out_path}?"):
+                    offsets[selected] = cur
+                    _save_calibration_yaml(out_path, args.channel, joint_ids, offsets)
+                    status_msg = f"Saved j{selected+1} ({hex(mid)}) offset={cur:+.4f} to {out_path}"
                 else:
                     status_msg = "Zero save cancelled."
             elif ch == ord("Z"):
-                if _confirm(stdscr, "Save ALL joints current pos as 0 to FLASH?"):
-                    status_msg = "Saving ALL joints zero to flash..."
-                    stdscr.addnstr(h - 1, 0, f"Status: {status_msg}", w - 1, curses.A_BOLD)
-                    stdscr.refresh()
-                    _save_zero_to_flash(can, motors, joint_ids, list(range(len(joint_ids))), args.bandwidth)
-                    enabled = False
-                    targets = _read_positions(motors)
-                    status_msg = "Saved ALL joints zero to flash & rebooted (DISABLED)."
+                cur = _read_abs_positions(motors)
+                if any(not math.isfinite(v) for v in cur):
+                    status_msg = "Failed to read abs_pos from all joints."
+                    continue
+                if _confirm(stdscr, f"Save ALL joints current abs_pos as 0 to {out_path}?"):
+                    offsets = cur
+                    _save_calibration_yaml(out_path, args.channel, joint_ids, offsets)
+                    status_msg = f"Saved ALL {len(joint_ids)} offsets to {out_path}"
                 else:
                     status_msg = "Zero save cancelled."
     finally:
