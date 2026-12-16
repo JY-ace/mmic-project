@@ -1,0 +1,269 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="robodyno_6dof_gripper">
+  <mujoco>
+    <compiler balanceinertia="true" discardvisual="false" />
+  </mujoco>
+  <material name="robodyno_grey">
+    <color rgba="0.82 0.84 0.86 1.0" />
+  </material>
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.000000 -0.000000 0.056270" rpy="0 0 0" />
+      <mass value="0.8400" />
+      <inertia ixx="1.488538e-03" ixy="-1.370552e-09" ixz="-1.907675e-09" iyy="1.488540e-03" iyz="8.624477e-11" izz="1.009075e-03" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/base_link.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.0795" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.06" length="0.139" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link1">
+    <inertial>
+      <origin xyz="-0.011887 0.000000 0.125511" rpy="0 0 0" />
+      <mass value="0.4200" />
+      <inertia ixx="4.302476e-04" ixy="-2.927004e-09" ixz="3.854436e-05" iyy="4.349583e-04" iyz="-2.235810e-09" izz="3.855523e-04" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link1.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="-0.013 0 0.1235" rpy="0 0 0" />
+      <geometry>
+        <box size="0.086 0.08 0.095" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link2">
+    <inertial>
+      <origin xyz="0.104101 -0.000000 0.106207" rpy="0 0 0" />
+      <mass value="0.5700" />
+      <inertia ixx="3.627515e-04" ixy="1.607761e-10" ixz="-8.513738e-05" iyy="2.803457e-03" iyz="2.479194e-09" izz="2.731321e-03" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link2.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="0.0925 0 0.108" rpy="0 0 0" />
+      <geometry>
+        <box size="0.255 0.06 0.086" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link3">
+    <inertial>
+      <origin xyz="0.104013 -0.000000 0.108942" rpy="0 0 0" />
+      <mass value="0.5700" />
+      <inertia ixx="3.695946e-04" ixy="1.915934e-09" ixz="-1.330421e-04" iyy="2.812072e-03" iyz="3.860188e-09" izz="2.733509e-03" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link3.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="0.0925 0 0.113" rpy="0 0 0" />
+      <geometry>
+        <box size="0.255 0.06 0.086" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link4">
+    <inertial>
+      <origin xyz="-0.003902 0.000001 0.113702" rpy="0 0 0" />
+      <mass value="0.3800" />
+      <inertia ixx="1.643284e-04" ixy="4.155532e-09" ixz="5.773774e-06" iyy="2.900627e-04" iyz="1.925694e-09" izz="2.379984e-04" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link4.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="-0.003 0 0.1113" rpy="0 0 0" />
+      <geometry>
+        <box size="0.086 0.051 0.0705" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link5">
+    <inertial>
+      <origin xyz="0.003047 0.000002 0.113709" rpy="0 0 0" />
+      <mass value="0.3800" />
+      <inertia ixx="1.643108e-04" ixy="5.231026e-09" ixz="-4.423160e-06" iyy="2.897786e-04" iyz="2.867219e-09" izz="2.376944e-04" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link5.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+    <collision>
+      <origin xyz="0.002 0 0.1113" rpy="0 0 0" />
+      <geometry>
+        <box size="0.086 0.051 0.0705" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link6">
+    <inertial>
+      <origin xyz="-0.000000 -0.000000 0.084204" rpy="0 0 0" />
+      <mass value="0.0300" />
+      <inertia ixx="3.406165e-06" ixy="6.149659e-12" ixz="-3.708354e-13" iyy="3.405867e-06" iyz="-8.329717e-12" izz="5.862231e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/link6.stl" />
+      </geometry>
+      <material name="robodyno_grey" />
+    </visual>
+  </link>
+  <link name="ee_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.001" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
+  <joint name="j1" type="revolute">
+    <parent link="base_link" />
+    <child link="link1" />
+    <origin xyz="0.000000 0.000000 0.063000" rpy="0.000000 0.000000 1.570000" />
+    <axis xyz="0 0 1" />
+    <limit lower="-3.14159" upper="3.14159" effort="13.38" velocity="5.97" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="j2" type="revolute">
+    <parent link="link1" />
+    <child link="link2" />
+    <origin xyz="0.030000 -0.000000 0.141000" rpy="1.937893 -1.570786 -1.937894" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.09439" upper="2.09439" effort="13.38" velocity="5.97" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="j3" type="revolute">
+    <parent link="link2" />
+    <child link="link3" />
+    <origin xyz="0.185000 0.000000 0.151000" rpy="3.141590 0.000000 0.000000" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.74889" upper="2.74889" effort="13.38" velocity="5.97" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="j4" type="revolute">
+    <parent link="link3" />
+    <child link="link4" />
+    <origin xyz="0.185000 0.000000 0.156000" rpy="3.141590 0.000000 0.000000" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.82743" upper="2.82743" effort="13.38" velocity="5.97" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="j5" type="revolute">
+    <parent link="link4" />
+    <child link="link5" />
+    <origin xyz="-0.046000 0.000000 0.121000" rpy="3.141593 1.570793 3.141593" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.28318" upper="6.28318" effort="3.10" velocity="25.76" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="j6" type="revolute">
+    <parent link="link5" />
+    <child link="link6" />
+    <origin xyz="0.045000 0.000000 0.121000" rpy="0.000000 -1.570795 0.000000" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.28318" upper="6.28318" effort="3.10" velocity="25.76" />
+    <dynamics damping="0.1" friction="0.05" />
+  </joint>
+  <joint name="ee_fixed" type="fixed">
+    <parent link="link6" />
+    <child link="ee_link" />
+    <origin xyz="0 0 0.091" rpy="0 0 0" />
+  </joint>
+  <material name="robodyno_dark">
+    <color rgba="0.22 0.22 0.24 1.0" />
+  </material>
+  <link name="gripper_base_link">
+    <inertial>
+      <origin xyz="0.000030 0.030051 0.000001" rpy="0 0 0" />
+      <mass value="0.8000" />
+      <inertia ixx="2.966580e-04" ixy="-5.955006e-07" ixz="5.543209e-09" iyy="1.855695e-04" iyz="-1.540019e-08" izz="3.501241e-04" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/gripper_base.stl" />
+      </geometry>
+      <material name="robodyno_dark" />
+    </visual>
+  </link>
+  <joint name="gripper_mount" type="fixed">
+    <parent link="ee_link" />
+    <child link="gripper_base_link" />
+    <origin xyz="0 0 0" rpy="1.5708 0 0" />
+  </joint>
+  <link name="gripper_right_finger">
+    <inertial>
+      <origin xyz="-0.007571 0.092971 -0.000185" rpy="0 0 0" />
+      <mass value="0.0500" />
+      <inertia ixx="7.685201e-06" ixy="-1.723819e-06" ixz="-2.016024e-09" iyy="1.653078e-06" iyz="-7.899555e-09" izz="8.446304e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/gripper_right.stl" />
+      </geometry>
+      <material name="robodyno_dark" />
+    </visual>
+  </link>
+  <joint name="gripper_right_joint" type="prismatic">
+    <parent link="gripper_base_link" />
+    <child link="gripper_right_finger" />
+    <origin xyz="0 -0.009 0" rpy="0 0 0" />
+    <axis xyz="-0.707107 -0.707107 0" />
+    <limit lower="0.0" upper="0.025" effort="100.0" velocity="0.1" />
+    <dynamics damping="0.5" friction="0.05" />
+  </joint>
+  <link name="gripper_left_finger">
+    <inertial>
+      <origin xyz="0.007574 0.092971 -0.000250" rpy="0 0 0" />
+      <mass value="0.0500" />
+      <inertia ixx="7.685143e-06" ixy="1.723616e-06" ixz="-1.741011e-13" iyy="1.652957e-06" iyz="-1.262826e-12" izz="8.446169e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/gripper_left.stl" />
+      </geometry>
+      <material name="robodyno_dark" />
+    </visual>
+  </link>
+  <joint name="gripper_left_joint" type="prismatic">
+    <parent link="gripper_base_link" />
+    <child link="gripper_left_finger" />
+    <origin xyz="0 -0.009 0" rpy="0 0 0" />
+    <axis xyz="0.707107 -0.707107 0" />
+    <limit lower="0.0" upper="0.025" effort="100.0" velocity="0.1" />
+    <dynamics damping="0.5" friction="0.05" />
+  </joint>
+</robot>
