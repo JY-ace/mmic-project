@@ -464,6 +464,88 @@ class RobodynoArmController:
                     time.sleep(dt)
             return obs
 
+    def save_unload(
+        self,
+        duration_s: float = 2.0,
+        torque_threshold: float = 0.1,
+        steps: int | None = None,
+        settle_timeout_s: float = 1.0,
+    ) -> RobodynoObservation:
+        """Steadily reduce holding torque toward zero, then disable when torque is low enough."""
+        _validate_non_negative_finite(duration_s, "duration_s")
+        _validate_non_negative_finite(torque_threshold, "torque_threshold")
+        _validate_non_negative_finite(settle_timeout_s, "settle_timeout_s")
+        if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or steps < 1):
+            raise ValueError("steps must be an integer >= 1")
+
+        with self._lock:
+            self._require_open()
+            if self.config.read_only:
+                raise RobodynoActionError("Cannot save_unload when read_only=True")
+
+            obs = self.read_observation()
+            if np.all(np.abs(obs.joint_torque) <= torque_threshold):
+                self.disable()
+                return obs
+
+            try:
+                for motor in self._motors:
+                    motor.torque_mode()
+
+                start_torque = np.clip(
+                    obs.joint_torque,
+                    -self.config.torque_limit,
+                    self.config.torque_limit,
+                )
+
+                if duration_s == 0:
+                    for motor in self._motors:
+                        motor.set_torque(0.0)
+                    obs = self.read_observation()
+                else:
+                    n_steps = (
+                        steps
+                        if steps is not None
+                        else max(1, int(round(duration_s * self.config.rate_hz)))
+                    )
+                    dt = duration_s / n_steps
+                    for step_idx in range(1, n_steps + 1):
+                        alpha = 0.5 * (1.0 - math.cos(math.pi * step_idx / n_steps))
+                        target_torque = start_torque * (1.0 - alpha)
+                        for motor, val in zip(self._motors, target_torque):
+                            motor.set_torque(float(val))
+                        obs = self.read_observation()
+                        if np.all(np.abs(obs.joint_torque) <= torque_threshold):
+                            break
+                        if dt > 0:
+                            time.sleep(dt)
+
+                if np.any(np.abs(obs.joint_torque) > torque_threshold) and settle_timeout_s > 0:
+                    for motor in self._motors:
+                        motor.set_torque(0.0)
+                    poll_dt = 1.0 / self.config.rate_hz
+                    deadline = time.monotonic() + settle_timeout_s
+                    while time.monotonic() < deadline:
+                        time.sleep(min(poll_dt, max(0.0, deadline - time.monotonic())))
+                        obs = self.read_observation()
+                        if np.all(np.abs(obs.joint_torque) <= torque_threshold):
+                            break
+
+                if np.any(np.abs(obs.joint_torque) > torque_threshold):
+                    logger.warning(
+                        "Torque still above threshold %.4f Nm after unload: %s",
+                        torque_threshold,
+                        obs.joint_torque.tolist(),
+                    )
+            except RobodynoIOError:
+                raise
+            except Exception as exc:
+                raise RobodynoActionError(f"Failed during save_unload: {exc}") from exc
+
+            self.disable()
+            self._configure_control_mode()
+            return obs
+
     def close(self) -> None:
         """Optionally disable motors and disconnect the CAN bus."""
         with self._lock:

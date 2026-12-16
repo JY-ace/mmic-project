@@ -186,3 +186,52 @@ def test_rl_env_reset_and_step_delta_position():
     _, _, _, truncated3, _ = env.step([0.0] * 6)
     assert truncated3
     env.close()
+
+
+def test_save_unload_ramps_torque_and_disables():
+    factory, created = make_factory([0.0] * 6)
+    ctrl = RobodynoArmController(
+        RobodynoArmConfig(control_mode="position_filter", filter_bandwidth_hz=20.0),
+        transport_factory=factory,
+    ).open()
+    ctrl.enable()
+
+    initial_torques = [1.2, -0.8, 0.5, 0.05, 0.3, -0.2]
+    for motor, tau in zip(created["motors"], initial_torques):
+        motor.torque = tau
+
+    obs = ctrl.save_unload(duration_s=0.02, torque_threshold=0.1, steps=5, settle_timeout_s=0.02)
+
+    assert not ctrl.is_enabled
+    assert all(not m.enabled for m in created["motors"])
+    assert all(m.mode == ("position_filter", 20.0) for m in created["motors"])
+    assert np.all(np.abs(obs.joint_torque) <= 0.1)
+
+    m0_torques = [val for kind, val in created["motors"][0].commands if kind == "torque"]
+    assert len(m0_torques) == 5
+    assert m0_torques[0] < 1.2
+    assert m0_torques[-1] == pytest.approx(0.0)
+    assert all(a >= b for a, b in zip(m0_torques, m0_torques[1:]))
+    ctrl.close()
+
+
+def test_save_unload_already_low_torque_and_read_only():
+    factory, created = make_factory([0.0] * 6)
+    ctrl = RobodynoArmController(transport_factory=factory).open()
+    ctrl.enable()
+    for motor in created["motors"]:
+        motor.torque = 0.02
+
+    obs = ctrl.save_unload(torque_threshold=0.1)
+    assert not ctrl.is_enabled
+    assert all(not m.enabled for m in created["motors"])
+    assert all(m.commands == [] for m in created["motors"])
+    assert np.allclose(obs.joint_torque, 0.02)
+    ctrl.close()
+
+    ro_ctrl = RobodynoArmController(
+        RobodynoArmConfig(read_only=True), transport_factory=factory
+    ).open()
+    with pytest.raises(RobodynoActionError):
+        ro_ctrl.save_unload()
+    ro_ctrl.close()
