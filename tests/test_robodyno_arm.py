@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
+import logging
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -11,7 +15,19 @@ from mmic_project.hardware import (
     RobodynoArmController,
     RobodynoArmEnv,
     RobodynoIOError,
+    load_zero_offsets,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    """Point ~ at an empty temp dir so a real ~/calibration.yaml never leaks into tests."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
 
 
 class FakeMotor:
@@ -334,3 +350,91 @@ def test_absolute_read_timeout_raises_and_enable_does_not_enable():
     assert not ctrl.is_enabled
     assert all(not m.enabled for m in created["motors"])
     ctrl.close()
+
+
+# --- zero offsets from ~/calibration.yaml (written by calibrate_zero_tui.py) ---
+
+JOINT_IDS = (0x10, 0x11, 0x12, 0x13, 0x14, 0x15)
+ZERO = [0.5, -0.25, 1.0, 0.0, -2.0, 0.125]
+
+
+def _write_calibration_with_tui(path: Path, offsets, joint_ids=JOINT_IDS) -> None:
+    """Write the file with the TUI's own writer so the format stays in sync."""
+    spec = importlib.util.spec_from_file_location(
+        "calibrate_zero_tui", REPO_ROOT / "src/scripts/robodyno/calibrate_zero_tui.py"
+    )
+    tui = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tui)
+    tui._save_calibration_yaml(path, None, joint_ids, offsets)
+
+
+def test_load_zero_offsets_round_trips_tui_file(tmp_path):
+    path = tmp_path / "calibration.yaml"
+    _write_calibration_with_tui(path, ZERO)
+    assert load_zero_offsets(path, JOINT_IDS) == pytest.approx(tuple(ZERO))
+    with pytest.raises(ValueError):
+        load_zero_offsets(path, (0x10, 0x11, 0x12, 0x13, 0x14, 0x16))
+    with pytest.raises(FileNotFoundError):
+        load_zero_offsets(tmp_path / "missing.yaml", JOINT_IDS)
+
+
+def test_controller_applies_offsets_from_default_calibration_file(isolated_home):
+    _write_calibration_with_tui(isolated_home / "calibration.yaml", ZERO)
+    factory, created = make_factory([0.0] * 6, ABS_OFFSETS)
+    ctrl = RobodynoArmController(transport_factory=factory).open()
+    assert np.allclose(ctrl.zero_offsets, ZERO)
+
+    raw_abs = np.asarray(ABS_OFFSETS)
+    obs = ctrl.read_observation()
+    assert np.allclose(obs.joint_position, raw_abs - ZERO)
+
+    ctrl.enable()
+    for motor, raw in zip(created["motors"], raw_abs):
+        assert motor.commands[0] == ("abs_pos", pytest.approx(raw))  # hold = unchanged raw abs
+
+    target = [0.2, -0.1, 0.3, 0.0, 0.5, -0.4]
+    obs = ctrl.send_command(target)
+    assert np.allclose(obs.joint_position, target)
+    for motor, q, z in zip(created["motors"], target, ZERO):
+        assert motor.commands[-1] == ("abs_pos", pytest.approx(q + z))
+    ctrl.close()
+
+
+def test_missing_calibration_file_warns_and_uses_zero(caplog):
+    factory, _ = make_factory([0.0] * 6, ABS_OFFSETS)
+    with caplog.at_level(logging.WARNING):
+        ctrl = RobodynoArmController(transport_factory=factory).open()
+    assert np.allclose(ctrl.zero_offsets, 0.0)
+    assert "No calibration file" in caplog.text
+    assert np.allclose(ctrl.read_observation().joint_position, ABS_OFFSETS)
+    ctrl.close()
+
+
+def test_explicit_zero_offsets_override_file_and_incremental_ignores_them(isolated_home):
+    _write_calibration_with_tui(isolated_home / "calibration.yaml", ZERO)
+    factory, _ = make_factory([0.0] * 6, ABS_OFFSETS)
+    explicit = (0.1,) * 6
+    ctrl = RobodynoArmController(
+        RobodynoArmConfig(zero_offsets=explicit), transport_factory=factory
+    ).open()
+    assert np.allclose(ctrl.zero_offsets, explicit)
+    ctrl.close()
+
+    inc = RobodynoArmController(
+        RobodynoArmConfig(position_source="incremental"), transport_factory=factory
+    ).open()
+    assert np.allclose(inc.zero_offsets, 0.0)
+    inc.close()
+
+    with pytest.raises(ValueError):
+        RobodynoArmConfig(zero_offsets=(0.0,) * 5)
+
+
+def test_invalid_calibration_file_fails_before_opening_bus(isolated_home):
+    _write_calibration_with_tui(
+        isolated_home / "calibration.yaml", ZERO, joint_ids=(0x20, 0x21, 0x22, 0x23, 0x24, 0x25)
+    )
+    factory, created = make_factory()
+    with pytest.raises(RobodynoIOError):
+        RobodynoArmController(transport_factory=factory).open()
+    assert "bus" not in created

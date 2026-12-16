@@ -89,12 +89,18 @@ Each Robodyno motor reports two positions:
 
 | | incremental (`get_feedback()[0]`, `set_pos`, `init_pos`) | absolute (`get_abs_pos`, `set_abs_pos`, `init_abs_pos`) |
 |---|---|---|
-| after power cycle | restarts from the motor shaft's single-turn angle (zero lost) | kept; zero written by `init_abs_pos(0)` + `save()` |
+| after power cycle | restarts from the motor shaft's single-turn angle (zero lost) | kept |
+
+Calibrate once: run `python3 src/scripts/robodyno/calibrate_zero_tui.py` on the
+arm PC, bring every joint to the physical zero pose (by hand while disabled, or
+`e` + jog with `a`/`d` — the arm moves, keep the e-stop at hand), press `Z` to
+save each joint's raw `abs_pos` to `~/calibration.yaml`, then `x`, `q`.
 
 `RobodynoArmController` uses the absolute position by default
-(`RobodynoArmConfig(position_source="absolute")`); `"incremental"` keeps the
-old behaviour. `src/scripts/robodyno/calibrate_zero_tui.py` writes the absolute
-zero and shows both columns (`abs` / `inc`).
+(`RobodynoArmConfig(position_source="absolute")`) and on `open()` loads those
+offsets: joint angle = `abs_pos - zero_abs_pos`. Without the file it logs a
+warning and uses offset 0. `zero_offsets=` overrides the file;
+`position_source="incremental"` keeps the old behaviour.
 
 Measured on the arm (2026-12-16, two power cycles, motors disabled): the absolute
 position came back within 0.004 deg on J1-J4 and 0.33 deg on J5. J6 (reduction

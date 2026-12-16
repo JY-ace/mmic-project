@@ -8,12 +8,13 @@ Default joint IDs, limits, and initial pose follow the 6-DoF collaborative arm
 configuration in ``CourseMaterial`` (``six_dof_collaborative_params.yaml``).
 
 Joint positions use the motors' *absolute* position by default
-(``position_source="absolute"``: ``get_abs_pos`` / ``set_abs_pos``). The absolute
-zero written by ``init_abs_pos`` + ``save`` (see
-``src/scripts/robodyno/calibrate_zero_tui.py``) survives a power cycle. The
-*incremental* position (``get_feedback()[0]`` / ``set_pos``) restarts from the motor
-shaft's single-turn angle on every power-up, so a zero set on it is lost; select it
-only with ``position_source="incremental"``.
+(``position_source="absolute"``: ``get_abs_pos`` / ``set_abs_pos``), which survives
+a power cycle. Joint angle = ``abs_pos - zero_offset``, where the per-joint zero
+offsets are the raw ``abs_pos`` at the physical zero pose, saved by
+``src/scripts/robodyno/calibrate_zero_tui.py`` to ``~/calibration.yaml`` (see
+``load_zero_offsets``). The *incremental* position (``get_feedback()[0]`` /
+``set_pos``) restarts from the motor shaft's single-turn angle on every power-up, so
+a zero set on it is lost; select it only with ``position_source="incremental"``.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import math
+from pathlib import Path
 from threading import RLock
 import time
 from typing import Callable, Protocol, Sequence
@@ -46,6 +48,58 @@ CONTROL_MODES = ("position", "position_filter", "position_track", "velocity", "t
 POSITION_CONTROL_MODES = ("position", "position_filter", "position_track")
 ACTION_MODES = ("position", "delta_position", "velocity", "torque")
 POSITION_SOURCES = ("absolute", "incremental")
+DEFAULT_CALIBRATION_PATH = "~/calibration.yaml"
+
+
+def load_zero_offsets(
+    path: str | Path = DEFAULT_CALIBRATION_PATH,
+    joint_ids: Sequence[int] | None = None,
+) -> tuple[float, ...]:
+    """Read per-joint zero offsets (raw ``abs_pos`` in rad) from a calibration file.
+
+    Parses the file written by ``calibrate_zero_tui.py`` (top-level ``joint_ids:``
+    list of hex IDs and ``zero_abs_pos:`` list of floats); no YAML library needed.
+    If ``joint_ids`` is given, the file's ``joint_ids`` (when present) and the number
+    of offsets must match it.
+
+    Raises:
+        FileNotFoundError: The file does not exist.
+        ValueError: The file is malformed or does not match ``joint_ids``.
+    """
+    p = Path(path).expanduser()
+    lists: dict[str, list[str]] = {}
+    current: str | None = None
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("-"):
+            if current is not None:
+                lists[current].append(line[1:].strip())
+            continue
+        key, sep, value = line.partition(":")
+        current = key.strip() if sep and not value.strip() else None
+        if current is not None:
+            lists[current] = []
+
+    if "zero_abs_pos" not in lists:
+        raise ValueError(f"{p}: missing 'zero_abs_pos' list")
+    try:
+        offsets = tuple(float(v) for v in lists["zero_abs_pos"])
+        file_ids = tuple(int(v, 0) for v in lists.get("joint_ids", []))
+    except ValueError as exc:
+        raise ValueError(f"{p}: invalid number in calibration file: {exc}") from exc
+    if not offsets or not all(math.isfinite(v) for v in offsets):
+        raise ValueError(f"{p}: 'zero_abs_pos' must be a non-empty list of finite numbers")
+    if joint_ids is not None:
+        ids = tuple(joint_ids)
+        if file_ids and file_ids != ids:
+            raise ValueError(
+                f"{p}: joint_ids {[hex(i) for i in file_ids]} do not match {[hex(i) for i in ids]}"
+            )
+        if len(offsets) != len(ids):
+            raise ValueError(f"{p}: expected {len(ids)} zero offsets, got {len(offsets)}")
+    return offsets
 
 
 class RobodynoIOError(RuntimeError):
@@ -135,9 +189,16 @@ class RobodynoArmConfig:
     """Configuration for a pure-Python Robodyno arm controller and RL env.
 
     ``position_source`` selects which motor position is the joint position for
-    observations and position commands: ``"absolute"`` (default; zero kept in
-    motor flash across power cycles) or ``"incremental"`` (legacy; restarts from
-    the motor shaft's single-turn angle on every power-up).
+    observations and position commands: ``"absolute"`` (default; kept across power
+    cycles) or ``"incremental"`` (legacy; restarts from the motor shaft's single-turn
+    angle on every power-up).
+
+    With ``position_source="absolute"``, joint angle = ``abs_pos - zero_offset``.
+    ``zero_offsets`` (rad, one per joint) wins if given; otherwise they are read from
+    ``calibration_path`` on ``open()`` (default ``~/calibration.yaml``, written by
+    ``calibrate_zero_tui.py``). If that file does not exist the offsets are 0 and a
+    warning is logged; set ``calibration_path=None`` to use 0 silently. Offsets are
+    ignored for ``"incremental"``.
     """
 
     joint_names: tuple[str, ...] = DEFAULT_JOINT_NAMES
@@ -148,6 +209,8 @@ class RobodynoArmConfig:
     control_mode: str = "position_filter"
     action_mode: str = "position"
     position_source: str = "absolute"
+    zero_offsets: tuple[float, ...] | None = None
+    calibration_path: str | None = DEFAULT_CALIBRATION_PATH
     rate_hz: float = 50.0
     filter_bandwidth_hz: float = 20.0
     track_vel_limit: float = 1.5
@@ -188,6 +251,10 @@ class RobodynoArmConfig:
             raise ValueError(f"action_mode must be one of {ACTION_MODES}")
         if self.position_source not in POSITION_SOURCES:
             raise ValueError(f"position_source must be one of {POSITION_SOURCES}")
+        if self.zero_offsets is not None and (
+            len(self.zero_offsets) != n or not all(math.isfinite(v) for v in self.zero_offsets)
+        ):
+            raise ValueError("zero_offsets must have one finite value per joint")
         if self.action_mode == "velocity" and self.control_mode != "velocity":
             raise ValueError("action_mode='velocity' requires control_mode='velocity'")
         if self.action_mode == "torque" and self.control_mode != "torque":
@@ -244,6 +311,7 @@ class RobodynoArmController:
         self._motors: list[MotorHandle] = []
         self._enabled = False
         self._sequence = 0
+        self._zero_offsets = _snapshot(np.zeros(self.dof))
 
         limits = np.asarray(self.config.joint_limits, dtype=np.float64)
         self._q_min = _snapshot(limits[:, 0])
@@ -267,6 +335,11 @@ class RobodynoArmController:
     def joint_limits(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         return self._q_min, self._q_max
 
+    @property
+    def zero_offsets(self) -> NDArray[np.float64]:
+        """Per-joint ``abs_pos`` at the joint zero (rad), as resolved by ``open()``."""
+        return self._zero_offsets
+
     def __enter__(self) -> RobodynoArmController:
         self.open()
         return self
@@ -274,11 +347,38 @@ class RobodynoArmController:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
+    def _resolve_zero_offsets(self) -> NDArray[np.float64]:
+        cfg = self.config
+        if cfg.position_source != "absolute":
+            return np.zeros(self.dof)
+        if cfg.zero_offsets is not None:
+            return np.asarray(cfg.zero_offsets, dtype=np.float64)
+        if cfg.calibration_path is None:
+            return np.zeros(self.dof)
+        try:
+            offsets = load_zero_offsets(cfg.calibration_path, cfg.joint_ids)
+        except FileNotFoundError:
+            logger.warning(
+                "No calibration file at %s; joint zero = motor absolute zero. "
+                "Run src/scripts/robodyno/calibrate_zero_tui.py to calibrate.",
+                cfg.calibration_path,
+            )
+            return np.zeros(self.dof)
+        except ValueError as exc:
+            raise RobodynoIOError(f"Invalid calibration file: {exc}") from exc
+        logger.info("Loaded zero offsets from %s: %s", cfg.calibration_path, list(offsets))
+        return np.asarray(offsets, dtype=np.float64)
+
     def open(self) -> RobodynoArmController:
-        """Connect to CAN bus, initialize motor handles, and configure control mode."""
+        """Load zero offsets, connect to CAN bus, initialize motors, and configure control mode.
+
+        Zero offsets are resolved first (see ``RobodynoArmConfig``) so an invalid
+        calibration file raises ``RobodynoIOError`` before the CAN bus is opened.
+        """
         with self._lock:
             if self.is_open:
                 return self
+            self._zero_offsets = _snapshot(self._resolve_zero_offsets())
             try:
                 can_bus, motors = self._transport_factory(
                     self.config.joint_ids, self.config.can_channel
@@ -343,8 +443,8 @@ class RobodynoArmController:
             if self.config.control_mode in POSITION_CONTROL_MODES:
                 hold = self.read_observation().joint_position
                 try:
-                    for motor, val in zip(self._motors, hold):
-                        self._set_position(motor, float(val))
+                    for idx, (motor, val) in enumerate(zip(self._motors, hold)):
+                        self._set_position(idx, motor, float(val))
                 except Exception as exc:
                     raise RobodynoActionError(f"Failed sending hold position before enable: {exc}") from exc
             for motor in self._motors:
@@ -378,19 +478,22 @@ class RobodynoArmController:
             for motor in self._motors:
                 motor.clear_errors()
 
-    def _set_position(self, motor: MotorHandle, value: float) -> None:
-        """Send a position target in the frame selected by ``position_source``."""
+    def _set_position(self, idx: int, motor: MotorHandle, value: float) -> None:
+        """Send joint ``idx``'s position target (joint angle, rad) per ``position_source``.
+
+        Absolute: ``set_abs_pos(value + zero_offset[idx])``; incremental: ``set_pos(value)``.
+        """
         if self.config.position_source == "absolute":
-            motor.set_abs_pos(value)
+            motor.set_abs_pos(value + float(self._zero_offsets[idx]))
         else:
             motor.set_pos(value)
 
     def read_observation(self) -> RobodynoObservation:
         """Read current position, velocity, and torque from every joint motor.
 
-        Velocity and torque come from ``get_feedback``. Position comes from
-        ``get_abs_pos`` when ``position_source="absolute"`` (default), otherwise
-        from the incremental position in ``get_feedback``.
+        Velocity and torque come from ``get_feedback``. Position is
+        ``get_abs_pos() - zero_offset`` when ``position_source="absolute"`` (default),
+        otherwise the incremental position from ``get_feedback``.
         """
         with self._lock:
             self._require_open()
@@ -425,7 +528,7 @@ class RobodynoArmController:
                         raise RobodynoIOError(
                             f"Invalid absolute position from joint {self.config.joint_names[idx]}: {abs_pos!r}"
                         )
-                    positions[idx] = abs_pos
+                    positions[idx] = abs_pos - self._zero_offsets[idx]
 
                 if temps is not None:
                     temp = motor.get_temperature(timeout=self.config.read_timeout_s)
@@ -463,7 +566,8 @@ class RobodynoArmController:
     def send_command(self, command: ArrayLike) -> RobodynoObservation:
         """Validate/clip a joint command, write it to the motors, and return an observation.
 
-        Position commands go to ``set_abs_pos`` or ``set_pos`` per ``position_source``.
+        Position commands are joint angles; they go to ``set_abs_pos`` (plus the
+        joint's zero offset) or ``set_pos`` per ``position_source``.
         """
         with self._lock:
             self._require_open()
@@ -473,10 +577,10 @@ class RobodynoArmController:
             bounded = self._bound_command(raw)
             mode = self.config.control_mode
             try:
-                for motor, val in zip(self._motors, bounded):
+                for idx, (motor, val) in enumerate(zip(self._motors, bounded)):
                     scalar = float(val)
                     if mode in POSITION_CONTROL_MODES:
-                        self._set_position(motor, scalar)
+                        self._set_position(idx, motor, scalar)
                     elif mode == "velocity":
                         motor.set_vel(scalar)
                     else:

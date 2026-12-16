@@ -11,6 +11,7 @@ from mmic_project.hardware.robodyno_arm import (
     RobodynoArmEnv,
     RobodynoIOError,
     RobodynoObservation,
+    load_zero_offsets,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "RobodynoArmEnv",
     "RobodynoIOError",
     "RobodynoObservation",
+    "load_zero_offsets",
 ]
