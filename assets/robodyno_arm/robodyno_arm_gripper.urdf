@@ -20,9 +20,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="0 0 0.0795" rpy="0 0 0" />
+      <origin xyz="0 0 0.075" rpy="0 0 0" />
       <geometry>
-        <cylinder radius="0.06" length="0.139" />
+        <cylinder radius="0.038" length="0.132" />
       </geometry>
     </collision>
   </link>
@@ -40,9 +40,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="-0.013 0 0.1235" rpy="0 0 0" />
+      <origin xyz="-0.010 0 0.123" rpy="0 0 0" />
       <geometry>
-        <box size="0.086 0.08 0.095" />
+        <box size="0.072 0.066 0.080" />
       </geometry>
     </collision>
   </link>
@@ -60,9 +60,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="0.0925 0 0.108" rpy="0 0 0" />
+      <origin xyz="0.092 0 0.108" rpy="0 0 0" />
       <geometry>
-        <box size="0.255 0.06 0.086" />
+        <box size="0.234 0.056 0.052" />
       </geometry>
     </collision>
   </link>
@@ -80,9 +80,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="0.0925 0 0.113" rpy="0 0 0" />
+      <origin xyz="0.092 0 0.111" rpy="0 0 0" />
       <geometry>
-        <box size="0.255 0.06 0.086" />
+        <box size="0.234 0.056 0.052" />
       </geometry>
     </collision>
   </link>
@@ -100,9 +100,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="-0.003 0 0.1113" rpy="0 0 0" />
+      <origin xyz="-0.002 0 0.111" rpy="0 0 0" />
       <geometry>
-        <box size="0.086 0.051 0.0705" />
+        <box size="0.056 0.048 0.056" />
       </geometry>
     </collision>
   </link>
@@ -120,9 +120,9 @@
       <material name="robodyno_grey" />
     </visual>
     <collision>
-      <origin xyz="0.002 0 0.1113" rpy="0 0 0" />
+      <origin xyz="0.002 0 0.111" rpy="0 0 0" />
       <geometry>
-        <box size="0.086 0.051 0.0705" />
+        <box size="0.056 0.048 0.056" />
       </geometry>
     </collision>
   </link>
