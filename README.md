@@ -83,6 +83,25 @@ the NPZ also contains derived camera-axis depth with misses marked NaN.
 This diagnostic uses the Genesis sensor independently of the Nyx RGB renderer.
 See [the server validation](docs/depth-validation.md) for the command and measurements.
 
+## Robodyno zero
+
+Each Robodyno motor reports two positions:
+
+| | incremental (`get_feedback()[0]`, `set_pos`, `init_pos`) | absolute (`get_abs_pos`, `set_abs_pos`, `init_abs_pos`) |
+|---|---|---|
+| after power cycle | restarts from the motor shaft's single-turn angle (zero lost) | kept; zero written by `init_abs_pos(0)` + `save()` |
+
+`RobodynoArmController` uses the absolute position by default
+(`RobodynoArmConfig(position_source="absolute")`); `"incremental"` keeps the
+old behaviour. `src/scripts/robodyno/calibrate_zero_tui.py` writes the absolute
+zero and shows both columns (`abs` / `inc`).
+
+Measured on the arm (2026-12-16, two power cycles, motors disabled): the absolute
+position came back within 0.004 deg on J1-J4 and 0.33 deg on J5. J6 (reduction
+~15.2) once came back shifted by exactly 8 motor turns (189.45 deg) when it was
+powered off at -235.8 deg, and did not shift at -46 deg. Keep J6 within about
++/-90 deg of its zero when powering off.
+
 ## Layout
 
 - `src/mmic_project/`: project Python package; simulation and sim-to-real code goes here.

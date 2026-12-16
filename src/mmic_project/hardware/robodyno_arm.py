@@ -6,6 +6,14 @@ hardware or the ``robodyno`` package installed.
 
 Default joint IDs, limits, and initial pose follow the 6-DoF collaborative arm
 configuration in ``CourseMaterial`` (``six_dof_collaborative_params.yaml``).
+
+Joint positions use the motors' *absolute* position by default
+(``position_source="absolute"``: ``get_abs_pos`` / ``set_abs_pos``). The absolute
+zero written by ``init_abs_pos`` + ``save`` (see
+``src/scripts/robodyno/calibrate_zero_tui.py``) survives a power cycle. The
+*incremental* position (``get_feedback()[0]`` / ``set_pos``) restarts from the motor
+shaft's single-turn angle on every power-up, so a zero set on it is lost; select it
+only with ``position_source="incremental"``.
 """
 
 from __future__ import annotations
@@ -35,7 +43,9 @@ DEFAULT_JOINT_LIMITS: tuple[tuple[float, float], ...] = (
 DEFAULT_INITIAL_POSITION: tuple[float, ...] = (0.0, 0.0, 1.57, 0.0, 1.57, 0.0)
 
 CONTROL_MODES = ("position", "position_filter", "position_track", "velocity", "torque")
+POSITION_CONTROL_MODES = ("position", "position_filter", "position_track")
 ACTION_MODES = ("position", "delta_position", "velocity", "torque")
+POSITION_SOURCES = ("absolute", "incremental")
 
 
 class RobodynoIOError(RuntimeError):
@@ -59,9 +69,11 @@ class MotorHandle(Protocol):
     def velocity_mode(self) -> None: ...
     def torque_mode(self) -> None: ...
     def set_pos(self, pos: float, vel_ff: float = 0.0, torque_ff: float = 0.0) -> None: ...
+    def set_abs_pos(self, pos: float, vel_ff: float = 0.0, torque_ff: float = 0.0) -> None: ...
     def set_vel(self, vel: float, torque_ff: float = 0.0) -> None: ...
     def set_torque(self, torque: float) -> None: ...
     def get_feedback(self, timeout: float | None = None) -> tuple[float, float, float] | None: ...
+    def get_abs_pos(self, timeout: float | None = None) -> float | None: ...
     def get_temperature(self, timeout: float | None = None) -> float | None: ...
 
 
@@ -120,7 +132,13 @@ def _snapshot(value: ArrayLike) -> NDArray[np.float64]:
 
 @dataclass(frozen=True)
 class RobodynoArmConfig:
-    """Configuration for a pure-Python Robodyno arm controller and RL env."""
+    """Configuration for a pure-Python Robodyno arm controller and RL env.
+
+    ``position_source`` selects which motor position is the joint position for
+    observations and position commands: ``"absolute"`` (default; zero kept in
+    motor flash across power cycles) or ``"incremental"`` (legacy; restarts from
+    the motor shaft's single-turn angle on every power-up).
+    """
 
     joint_names: tuple[str, ...] = DEFAULT_JOINT_NAMES
     joint_ids: tuple[int, ...] = DEFAULT_JOINT_IDS
@@ -129,6 +147,7 @@ class RobodynoArmConfig:
     can_channel: str | None = None
     control_mode: str = "position_filter"
     action_mode: str = "position"
+    position_source: str = "absolute"
     rate_hz: float = 50.0
     filter_bandwidth_hz: float = 20.0
     track_vel_limit: float = 1.5
@@ -167,15 +186,13 @@ class RobodynoArmConfig:
             raise ValueError(f"control_mode must be one of {CONTROL_MODES}")
         if self.action_mode not in ACTION_MODES:
             raise ValueError(f"action_mode must be one of {ACTION_MODES}")
+        if self.position_source not in POSITION_SOURCES:
+            raise ValueError(f"position_source must be one of {POSITION_SOURCES}")
         if self.action_mode == "velocity" and self.control_mode != "velocity":
             raise ValueError("action_mode='velocity' requires control_mode='velocity'")
         if self.action_mode == "torque" and self.control_mode != "torque":
             raise ValueError("action_mode='torque' requires control_mode='torque'")
-        if self.action_mode in ("position", "delta_position") and self.control_mode not in (
-            "position",
-            "position_filter",
-            "position_track",
-        ):
+        if self.action_mode in ("position", "delta_position") and self.control_mode not in POSITION_CONTROL_MODES:
             raise ValueError(f"action_mode={self.action_mode!r} requires a position control_mode")
 
         _validate_positive_finite(self.rate_hz, "rate_hz")
@@ -313,11 +330,23 @@ class RobodynoArmController:
             raise RobodynoIOError("Controller is not open; call open() first")
 
     def enable(self) -> None:
-        """Enable all joint motors."""
+        """Enable all joint motors.
+
+        In a position control mode, first command every joint to hold its current
+        position (read from ``position_source``) so the arm does not jump to a stale
+        target when torque comes on. A failed read raises before any motor is enabled.
+        """
         with self._lock:
             self._require_open()
             if self.config.read_only:
                 raise RobodynoActionError("Cannot enable motors when read_only=True")
+            if self.config.control_mode in POSITION_CONTROL_MODES:
+                hold = self.read_observation().joint_position
+                try:
+                    for motor, val in zip(self._motors, hold):
+                        self._set_position(motor, float(val))
+                except Exception as exc:
+                    raise RobodynoActionError(f"Failed sending hold position before enable: {exc}") from exc
             for motor in self._motors:
                 motor.enable()
             self._enabled = True
@@ -349,8 +378,20 @@ class RobodynoArmController:
             for motor in self._motors:
                 motor.clear_errors()
 
+    def _set_position(self, motor: MotorHandle, value: float) -> None:
+        """Send a position target in the frame selected by ``position_source``."""
+        if self.config.position_source == "absolute":
+            motor.set_abs_pos(value)
+        else:
+            motor.set_pos(value)
+
     def read_observation(self) -> RobodynoObservation:
-        """Read current position, velocity, and torque from every joint motor."""
+        """Read current position, velocity, and torque from every joint motor.
+
+        Velocity and torque come from ``get_feedback``. Position comes from
+        ``get_abs_pos`` when ``position_source="absolute"`` (default), otherwise
+        from the incremental position in ``get_feedback``.
+        """
         with self._lock:
             self._require_open()
             positions = np.empty(self.dof, dtype=np.float64)
@@ -373,6 +414,19 @@ class RobodynoArmController:
                     )
                 positions[idx], velocities[idx], torques[idx] = feedback
 
+                if self.config.position_source == "absolute":
+                    abs_pos = motor.get_abs_pos(timeout=self.config.read_timeout_s)
+                    if abs_pos is None:
+                        raise RobodynoIOError(
+                            f"Timed out reading absolute position from joint {self.config.joint_names[idx]} "
+                            f"(id={hex(self.config.joint_ids[idx])})"
+                        )
+                    if not math.isfinite(abs_pos):
+                        raise RobodynoIOError(
+                            f"Invalid absolute position from joint {self.config.joint_names[idx]}: {abs_pos!r}"
+                        )
+                    positions[idx] = abs_pos
+
                 if temps is not None:
                     temp = motor.get_temperature(timeout=self.config.read_timeout_s)
                     temps[idx] = float(temp) if temp is not None and math.isfinite(temp) else math.nan
@@ -389,7 +443,7 @@ class RobodynoArmController:
 
     def _bound_command(self, values: NDArray[np.float64]) -> NDArray[np.float64]:
         mode = self.config.control_mode
-        if mode in ("position", "position_filter", "position_track"):
+        if mode in POSITION_CONTROL_MODES:
             low, high = self._q_min, self._q_max
         elif mode == "velocity":
             lim = self.config.velocity_limit
@@ -407,7 +461,10 @@ class RobodynoArmController:
         return values
 
     def send_command(self, command: ArrayLike) -> RobodynoObservation:
-        """Validate/clip a joint command, write it to the motors, and return an observation."""
+        """Validate/clip a joint command, write it to the motors, and return an observation.
+
+        Position commands go to ``set_abs_pos`` or ``set_pos`` per ``position_source``.
+        """
         with self._lock:
             self._require_open()
             if self.config.read_only:
@@ -418,8 +475,8 @@ class RobodynoArmController:
             try:
                 for motor, val in zip(self._motors, bounded):
                     scalar = float(val)
-                    if mode in ("position", "position_filter", "position_track"):
-                        motor.set_pos(scalar)
+                    if mode in POSITION_CONTROL_MODES:
+                        self._set_position(motor, scalar)
                     elif mode == "velocity":
                         motor.set_vel(scalar)
                     else:
@@ -441,7 +498,7 @@ class RobodynoArmController:
             self._require_open()
             if self.config.read_only:
                 raise RobodynoActionError("Cannot move_to when read_only=True")
-            if self.config.control_mode not in ("position", "position_filter", "position_track"):
+            if self.config.control_mode not in POSITION_CONTROL_MODES:
                 raise RobodynoActionError(
                     f"move_to requires a position control_mode, got {self.config.control_mode!r}"
                 )

@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Simple curses TUI for jogging Robodyno arm joints and saving zero to flash."""
+"""Simple curses TUI for jogging Robodyno arm joints and saving zero to flash.
+
+"Save zero" writes the *absolute* zero (``init_abs_pos(0)`` + ``save()``), which
+survives a power cycle; the ``abs`` column shows that position, and it is what
+``RobodynoArmController`` uses by default. Jogging still steps the *incremental*
+position (``get_pos`` / ``set_pos``, the ``inc`` column), which restarts from the
+motor shaft's single-turn angle on every power-up and is only meaningful within
+one powered session.
+"""
 
 from __future__ import annotations
 
@@ -39,9 +47,19 @@ def _connect_motors(can_channel: str | None, joint_ids: Sequence[int], bandwidth
 
 
 def _read_positions(motors) -> list[float]:
+    """Incremental positions (rad), used for jogging targets."""
     positions: list[float] = []
     for m in motors:
         pos = m.get_pos(timeout=0.15)
+        positions.append(float(pos) if pos is not None and math.isfinite(pos) else math.nan)
+    return positions
+
+
+def _read_abs_positions(motors) -> list[float]:
+    """Absolute positions (rad): the frame whose zero "save zero" writes to flash."""
+    positions: list[float] = []
+    for m in motors:
+        pos = m.get_abs_pos(timeout=0.15)
         positions.append(float(pos) if pos is not None and math.isfinite(pos) else math.nan)
     return positions
 
@@ -88,6 +106,7 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
     try:
         while True:
             positions = _read_positions(motors)
+            abs_positions = _read_abs_positions(motors)
             for i, p in enumerate(positions):
                 if math.isnan(targets[i]) and math.isfinite(p):
                     targets[i] = p
@@ -101,10 +120,16 @@ def _run_tui(stdscr, args: argparse.Namespace) -> None:
 
             for i, mid in enumerate(joint_ids):
                 pos = positions[i]
+                abs_pos = abs_positions[i]
                 tgt = targets[i]
-                pos_str = f"{pos:+8.4f} rad ({math.degrees(pos):+7.2f} deg)" if math.isfinite(pos) else "     TIMEOUT"
+                abs_str = (
+                    f"abs {abs_pos:+8.4f} rad ({math.degrees(abs_pos):+8.2f} deg)"
+                    if math.isfinite(abs_pos)
+                    else "abs      TIMEOUT"
+                )
+                pos_str = f"inc {pos:+8.4f}" if math.isfinite(pos) else "inc  TIMEOUT"
                 tgt_str = f"tgt={tgt:+8.4f}" if math.isfinite(tgt) else "tgt=   N/A"
-                line = f"{'>' if i == selected else ' '} j{i+1} ({hex(mid)}): {pos_str} | {tgt_str}"
+                line = f"{'>' if i == selected else ' '} j{i+1} ({hex(mid)}): {abs_str} | {pos_str} | {tgt_str}"
                 attr = curses.A_REVERSE if i == selected else curses.A_NORMAL
                 if 3 + i < h - 5:
                     stdscr.addnstr(3 + i, 0, line, w - 1, attr)

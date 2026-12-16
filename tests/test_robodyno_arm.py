@@ -15,18 +15,28 @@ from mmic_project.hardware import (
 
 
 class FakeMotor:
-    def __init__(self, motor_id: int, initial_pos: float = 0.0) -> None:
+    """Fake Robodyno motor.
+
+    ``pos`` is the incremental position; the absolute position is
+    ``pos + abs_offset`` (on real motors the two frames differ by an arbitrary
+    offset that changes on every power-up).
+    """
+
+    def __init__(self, motor_id: int, initial_pos: float = 0.0, abs_offset: float = 0.0) -> None:
         self.id = motor_id
         self.pos = initial_pos
+        self.abs_offset = abs_offset
         self.vel = 0.0
         self.torque = 0.0
         self.temperature = 35.0
         self.enabled = False
         self.mode: tuple | None = None
         self.timeout_next = False
-        self.commands: list[tuple[str, float]] = []
+        self.abs_timeout_next = False
+        self.commands: list[tuple[str, float | None]] = []
 
     def enable(self) -> None:
+        self.commands.append(("enable", None))
         self.enabled = True
 
     def disable(self) -> None:
@@ -57,6 +67,10 @@ class FakeMotor:
         self.commands.append(("pos", pos))
         self.pos = pos
 
+    def set_abs_pos(self, pos: float, vel_ff: float = 0.0, torque_ff: float = 0.0) -> None:
+        self.commands.append(("abs_pos", pos))
+        self.pos = pos - self.abs_offset
+
     def set_vel(self, vel: float, torque_ff: float = 0.0) -> None:
         self.commands.append(("vel", vel))
         self.vel = vel
@@ -70,6 +84,11 @@ class FakeMotor:
             return None
         return (self.pos, self.vel, self.torque)
 
+    def get_abs_pos(self, timeout: float | None = None):
+        if self.abs_timeout_next:
+            return None
+        return self.pos + self.abs_offset
+
     def get_temperature(self, timeout: float | None = None):
         return self.temperature
 
@@ -82,13 +101,14 @@ class FakeCanBus:
         self.disconnected = True
 
 
-def make_factory(initial_positions=None):
+def make_factory(initial_positions=None, abs_offsets=None):
     created: dict[str, object] = {}
 
     def factory(joint_ids, can_channel):
         bus = FakeCanBus()
         positions = initial_positions or [0.0] * len(joint_ids)
-        motors = [FakeMotor(mid, pos) for mid, pos in zip(joint_ids, positions)]
+        offsets = abs_offsets or [0.0] * len(joint_ids)
+        motors = [FakeMotor(mid, pos, off) for mid, pos, off in zip(joint_ids, positions, offsets)]
         created["bus"] = bus
         created["motors"] = motors
         return bus, motors
@@ -105,6 +125,9 @@ def test_config_validation():
         RobodynoArmConfig(action_mode="velocity", control_mode="position_filter")
     with pytest.raises(ValueError):
         RobodynoArmConfig(initial_position=(10.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError):
+        RobodynoArmConfig(position_source="encoder")
+    assert RobodynoArmConfig().position_source == "absolute"
 
 
 def test_controller_lifecycle_and_observation():
@@ -115,7 +138,8 @@ def test_controller_lifecycle_and_observation():
         ctrl.enable()
         assert ctrl.is_enabled
         obs = ctrl.read_observation()
-        assert obs.sequence == 1
+        assert obs.sequence == 2  # enable() reads once to hold the current position
+
         assert np.allclose(obs.joint_position, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
         assert obs.motor_temperature is not None
         assert np.allclose(obs.motor_temperature, 35.0)
@@ -225,7 +249,9 @@ def test_save_unload_already_low_torque_and_read_only():
     obs = ctrl.save_unload(torque_threshold=0.1)
     assert not ctrl.is_enabled
     assert all(not m.enabled for m in created["motors"])
-    assert all(m.commands == [] for m in created["motors"])
+    assert all(
+        not [c for c in m.commands if c[0] == "torque"] for m in created["motors"]
+    )
     assert np.allclose(obs.joint_torque, 0.02)
     ctrl.close()
 
@@ -235,3 +261,76 @@ def test_save_unload_already_low_torque_and_read_only():
     with pytest.raises(RobodynoActionError):
         ro_ctrl.save_unload()
     ro_ctrl.close()
+
+
+# Absolute vs incremental frames differ by an offset that changes on every
+# power-up (measured on the real arm: 0.4-122 deg); see README "Robodyno zero".
+ABS_OFFSETS = [0.1, -1.0, 2.1, 0.03, -1.6, 0.7]
+
+
+def test_absolute_position_source_reads_and_commands_absolute_frame():
+    factory, created = make_factory([0.0] * 6, ABS_OFFSETS)
+    ctrl = RobodynoArmController(transport_factory=factory).open()
+    obs = ctrl.read_observation()
+    assert np.allclose(obs.joint_position, ABS_OFFSETS)
+
+    ctrl.enable()
+    target = [0.2, -0.1, 0.3, 0.0, 0.5, -0.4]
+    obs = ctrl.send_command(target)
+    assert np.allclose(obs.joint_position, target)
+    for motor, val in zip(created["motors"], target):
+        assert motor.commands[-1] == ("abs_pos", pytest.approx(val))
+        assert not [c for c in motor.commands if c[0] == "pos"]
+    ctrl.close()
+
+
+def test_incremental_position_source_keeps_legacy_behaviour():
+    factory, created = make_factory([0.0] * 6, ABS_OFFSETS)
+    ctrl = RobodynoArmController(
+        RobodynoArmConfig(position_source="incremental"), transport_factory=factory
+    ).open()
+    assert np.allclose(ctrl.read_observation().joint_position, 0.0)
+    ctrl.enable()
+    obs = ctrl.send_command([0.1] * 6)
+    assert np.allclose(obs.joint_position, 0.1)
+    for motor in created["motors"]:
+        assert motor.commands[-1] == ("pos", pytest.approx(0.1))
+        assert not [c for c in motor.commands if c[0] == "abs_pos"]
+    ctrl.close()
+
+
+@pytest.mark.parametrize("source,kind", [("absolute", "abs_pos"), ("incremental", "pos")])
+def test_enable_holds_current_position_before_enabling(source, kind):
+    start = [0.3, -0.2, 0.1, 0.0, 0.4, -0.5]
+    factory, created = make_factory(start, ABS_OFFSETS)
+    ctrl = RobodynoArmController(
+        RobodynoArmConfig(position_source=source), transport_factory=factory
+    ).open()
+    ctrl.enable()
+    for motor, p, off in zip(created["motors"], start, ABS_OFFSETS):
+        expected = p + off if source == "absolute" else p
+        assert motor.commands == [(kind, pytest.approx(expected)), ("enable", None)]
+    ctrl.close()
+
+
+def test_enable_in_torque_mode_sends_no_position():
+    factory, created = make_factory()
+    ctrl = RobodynoArmController(
+        RobodynoArmConfig(control_mode="torque", action_mode="torque"), transport_factory=factory
+    ).open()
+    ctrl.enable()
+    assert all(m.commands == [("enable", None)] for m in created["motors"])
+    ctrl.close()
+
+
+def test_absolute_read_timeout_raises_and_enable_does_not_enable():
+    factory, created = make_factory()
+    ctrl = RobodynoArmController(transport_factory=factory).open()
+    created["motors"][4].abs_timeout_next = True
+    with pytest.raises(RobodynoIOError):
+        ctrl.read_observation()
+    with pytest.raises(RobodynoIOError):
+        ctrl.enable()
+    assert not ctrl.is_enabled
+    assert all(not m.enabled for m in created["motors"])
+    ctrl.close()
