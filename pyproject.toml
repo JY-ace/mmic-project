@@ -15,7 +15,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-hardware = ["dynamixel-sdk>=3.7.31"]
 # Keep the existing CUDA extra on the CUDA 13.0 index.
 cuda = ["torch", "triton; sys_platform == 'linux'", "onnxruntime-gpu"]
 cuda130 = ["torch", "triton; sys_platform == 'linux'", "onnxruntime-gpu"]
